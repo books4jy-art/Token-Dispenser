@@ -43,9 +43,12 @@ from importlib import resources  # noqa: E402
 
 import bcsfe  # noqa: E402
 import extras  # noqa: E402
+import save_fixes  # noqa: E402
 import shop_edits  # noqa: E402
 import unlimited  # noqa: E402
 from bcsfe import core  # noqa: E402
+
+save_fixes.install(core)  # newer save formats the pinned BCSFE misreads
 
 # Numeric fields: (save attribute, max-value key, managed item type or None).
 # Managed items are how the game server tracks premium currency; BCSFE reports

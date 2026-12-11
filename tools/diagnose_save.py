@@ -16,6 +16,11 @@ import traceback
 
 from bcsfe import core
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "editor"))
+if os.environ.get("DIAG_RAW") != "1":  # DIAG_RAW=1 checks BCSFE without the shop's fixes
+    import save_fixes
+    save_fixes.install(core)
+
 PKG = os.path.dirname(core.__file__).rsplit(os.sep, 1)[0]  # .../site-packages/bcsfe
 
 
