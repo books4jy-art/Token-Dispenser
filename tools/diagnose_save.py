@@ -63,6 +63,23 @@ class Tracer:
         return self.local
 
 
+def editor_version() -> str:
+    """Installed BCSFE version and, when installed from a commit, that commit."""
+    import json
+    from importlib import metadata
+    try:
+        dist = metadata.distribution("bcsfe")
+    except metadata.PackageNotFoundError:
+        return "?"
+    commit = ""
+    try:
+        info = json.loads(dist.read_text("direct_url.json") or "{}")
+        commit = (info.get("vcs_info") or {}).get("commit_id") or info.get("url", "").rsplit("/", 1)[-1]
+    except ValueError:
+        pass
+    return f"{dist.version} {commit[:12]}".strip()
+
+
 def hexdump(data: bytes, at: int, around: int = 16) -> str:
     start = max(0, at - around)
     chunk = data[start:at + around]
@@ -79,6 +96,7 @@ def main() -> None:
     core.core_data.init_data()
     cc = core.CountryCode.from_code(cc_code)
 
+    print(f"에디터: bcsfe {editor_version()}")
     print(f"파일: {len(original):,} bytes")
     try:
         save = core.SaveFile(core.Data(original), cc)
