@@ -1037,6 +1037,7 @@ def run(job: dict[str, Any]) -> dict[str, Any]:
     # ---- make sure this BCSFE version fully understands the save ------------
     if not reads_back_exactly(original, save.cc):
         version = result["game_version"]
+        result["unsupported_version"] = version  # the shop bot pauses automatic items on this
         print(f"save does not round-trip (game version {version})", file=sys.stderr)
         if job["mode"] == "new":
             return {"ok": False, "error": NEW_ACCOUNT_TEXT["data"]}

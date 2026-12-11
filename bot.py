@@ -219,8 +219,24 @@ def price_label(p, price: int | None = None) -> str:
     return f"{p.price:,}원{unit}"
 
 
+def auto_paused(guild_id: int) -> str:
+    """Why automatic items are paused in this server ('' = not paused)."""
+    return db.get_setting(guild_id, "auto_paused", "") or ""
+
+
+def paused_item(p) -> bool:
+    return bool(p.auto) and bool(auto_paused(p.guild_id))
+
+
+def paused_text(guild_id: int) -> str:
+    return (f"⏸ 자동 처리 상품은 지금 잠시 판매를 멈췄어요.\n사유: {auto_paused(guild_id)}\n"
+            "에디터가 업데이트되면 다시 열려요. 그동안 🏆 주문제작이나 관리자 처리 상품은 살 수 있어요.")
+
+
 def product_note(p) -> str:
     notes = [KIND_LABEL[p.kind]]
+    if paused_item(p):
+        notes.append("⏸ 일시 중지")
     if p.kind == "stock":
         notes.append(f"재고 {p.stock}개")
     if p.sale_hours():
@@ -307,6 +323,7 @@ class ShopView(discord.ui.View):
                     + (" · 품절" if p.kind == "stock" and p.stock == 0 else "")
                     + (f" · {p.sale_hours()}" if p.sale_hours() else "")
                     + (f" · {catalog.RISK_LABEL[p.risk]}" if p.risk in catalog.RISK_LABEL else "")
+                    + (" · ⏸ 일시 중지" if paused_item(p) else "")
                 )[:100],
                 value=str(p.id),
             )
@@ -337,6 +354,8 @@ class ShopView(discord.ui.View):
             return await error(interaction, "판매 중인 상품이 아니에요.")
         if not product.on_sale(kst_hour()):
             return await error(interaction, f"지금은 판매 시간이 아니에요. (판매 시간: {product.sale_hours()})")
+        if paused_item(product):
+            return await error(interaction, paused_text(interaction.guild_id))
         if (product.unit and product.kind != "stock") or product.form is not None:
             # Check the balance covers at least one unit before asking for codes and details.
             balance = db.get_user(interaction.guild_id, interaction.user.id)["balance"]
@@ -497,6 +516,8 @@ class ConfirmBuyView(discord.ui.View):
 async def purchase(interaction: discord.Interaction, product_id: int, quantity: int = 1, request: str = "",
                    job: dict | None = None) -> None:
     guild = interaction.guild
+    if job and auto_paused(guild.id):
+        return await error(interaction, paused_text(guild.id))
     try:
         result = db.purchase(guild.id, interaction.user.id, product_id, quantity, request, kst_hour(),
                              json.dumps(job) if job else "")
@@ -720,6 +741,16 @@ async def fulfil_order(order_id: int) -> None:
         await edit_order_log(order, "✅ 자동 처리 완료", COLOR_OK, note, keep_buttons=False)
         return
 
+    version = result.get("unsupported_version")
+    if version and not auto_paused(order["guild_id"]):
+        # Every buyer on this game version would get the same refund: stop selling until the editor catches up.
+        db.set_setting(order["guild_id"], "auto_paused", f"게임 버전 {version} 업데이트 대응 중")
+        await send_log(guild, embed(
+            "⏸ 자동 처리 상품 판매를 멈췄어요",
+            f"게임 버전 **{version}** 세이브를 에디터가 아직 정확히 읽지 못해요. 구매자가 결제했다가 환불받는 일이 "
+            "반복되지 않게 자동 처리 상품을 잠시 판매 중지했어요.\n"
+            "에디터(BCSFE)가 이 버전을 지원하게 되면 봇을 업데이트한 뒤 `/설정 자동처리 상태:켜기` 로 다시 열어 주세요.",
+            COLOR_WARN))
     if have_codes and not done:
         # The save came back untouched (e.g. a game version the editor can't read yet): refund.
         db.refund_order(order["guild_id"], order_id)
@@ -1538,7 +1569,23 @@ async def set_show(interaction: discord.Interaction):
         name="자동 입금 확인",
         value="켜짐" if WEBHOOK_SECRET and DEPOSIT_GUILD_ID == g else "꺼짐 (.env 확인)",
     )
+    e.add_field(name="자동 처리 상품", value=f"⏸ 일시 중지 ({auto_paused(g)})" if auto_paused(g) else "판매 중")
     await reply(interaction, e)
+
+
+@settings_group.command(name="자동처리", description="자동 처리(세이브 자동 편집) 상품 판매를 멈추거나 다시 열어요")
+@app_commands.describe(상태="끄기 = 판매 중지, 켜기 = 다시 판매", 사유="끌 때 구매자에게 보여 줄 사유")
+@app_commands.choices(상태=[app_commands.Choice(name="켜기", value="on"), app_commands.Choice(name="끄기", value="off")])
+@money_only()
+async def set_auto(interaction: discord.Interaction, 상태: app_commands.Choice[str], 사유: str = "게임 업데이트 대응 중"):
+    if 상태.value == "on":
+        db.set_setting(interaction.guild_id, "auto_paused", "")
+        msg = "▶️ 자동 처리 상품을 다시 판매해요."
+    else:
+        db.set_setting(interaction.guild_id, "auto_paused", 사유[:100] or "게임 업데이트 대응 중")
+        msg = f"⏸ 자동 처리 상품 판매를 멈췄어요. (사유: {사유[:100]})"
+    await reply(interaction, embed("✅ 자동 처리 설정", msg, COLOR_OK))
+    await send_log(interaction.guild, embed("⚙️ 자동 처리 설정", f"{interaction.user.mention}: {msg}", COLOR_INFO))
 
 
 @settings_group.command(name="로그채널", description="충전·구매 기록과 승인 버튼이 올라갈 채널")
